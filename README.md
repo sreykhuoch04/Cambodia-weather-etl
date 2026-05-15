@@ -484,7 +484,7 @@ Possible future enhancements:
 
 ---
 
-# 👨‍💻 Author
+ 
 
 Cambodia Weather ETL Pipeline Project
 
