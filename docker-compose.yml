@@ -1,0 +1,208 @@
+version: '3.8'
+
+services:
+
+  mysql:
+    image: mysql:8.0
+    container_name: mysql_db
+    restart: always
+
+    environment:
+      MYSQL_ROOT_PASSWORD: 19062004@khuoch
+      MYSQL_DATABASE: airflow_db
+      MYSQL_USER: airflow
+      MYSQL_PASSWORD: airflow
+
+    ports:
+      - "3307:3306"
+
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+    networks:
+      - etl-network
+
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p19062004@khuoch"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+
+  airflow-init:
+    image: apache/airflow:2.9.1
+    container_name: airflow_init
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: mysql+mysqlconnector://airflow:airflow@mysql:3306/airflow_db
+
+      AIRFLOW__CORE__FERNET_KEY: FB0o_ztv0MxM2tCz9k9tnAjdP1TfMXwwWl41bVzXKwU=
+
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+
+      _PIP_ADDITIONAL_REQUIREMENTS: mysql-connector-python pandas requests pyspark
+
+    command: >
+      bash -c "
+      airflow db migrate &&
+      airflow users create
+      --username admin
+      --password admin
+      --firstname Admin
+      --lastname User
+      --role Admin
+      --email admin@example.com
+      "
+
+    networks:
+      - etl-network
+
+
+  airflow:
+    image: apache/airflow:2.9.1
+    container_name: airflow_webserver
+    restart: always
+
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: mysql+mysqlconnector://airflow:airflow@mysql:3306/airflow_db
+
+      AIRFLOW__WEBSERVER__WEB_SERVER_HOST: 0.0.0.0
+      AIRFLOW__WEBSERVER__WEB_SERVER_PORT: 8080
+
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+
+      AIRFLOW__CORE__FERNET_KEY: FB0o_ztv0MxM2tCz9k9tnAjdP1TfMXwwWl41bVzXKwU=
+
+      _PIP_ADDITIONAL_REQUIREMENTS: mysql-connector-python pandas requests pyspark
+
+    ports:
+      - "8080:8080"
+
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./scripts:/opt/airflow/scripts
+      - ./data:/opt/airflow/data
+      - ./logs:/opt/airflow/logs
+
+    command: webserver
+
+    networks:
+      - etl-network
+
+
+  airflow-scheduler:
+    image: apache/airflow:2.9.1
+    container_name: airflow_scheduler
+    restart: always
+
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: mysql+mysqlconnector://airflow:airflow@mysql:3306/airflow_db
+
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+
+      AIRFLOW__CORE__FERNET_KEY: FB0o_ztv0MxM2tCz9k9tnAjdP1TfMXwwWl41bVzXKwU=
+
+      _PIP_ADDITIONAL_REQUIREMENTS: mysql-connector-python pandas requests pyspark
+
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./scripts:/opt/airflow/scripts
+      - ./data:/opt/airflow/data
+      - ./logs:/opt/airflow/logs
+
+    command: scheduler
+
+    networks:
+      - etl-network
+
+
+  spark-master:
+    image: apache/spark:3.5.0
+    container_name: spark-master
+    restart: always
+
+    environment:
+      SPARK_NO_DAEMONIZE: "true"
+
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+
+    ports:
+      - "8081:8080"
+      - "7077:7077"
+
+    networks:
+      - etl-network
+
+
+  spark-worker:
+    image: apache/spark:3.5.0
+    container_name: spark-worker
+    restart: always
+
+    environment:
+      SPARK_NO_DAEMONIZE: "true"
+      SPARK_WORKER_MEMORY: 1g
+      SPARK_WORKER_CORES: 1
+
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+
+    depends_on:
+      - spark-master
+
+    networks:
+      - etl-network
+
+
+  streamlit:
+    build: ./streamlit
+    container_name: streamlit_dashboard
+    restart: always
+
+    ports:
+      - "8501:8501"
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: weather_user
+      
+      MYSQL_PASSWORD: weather_pass
+      MYSQL_DATABASE: weather_db
+
+    volumes:
+      - ./streamlit:/app
+
+    networks:
+      - etl-network
+
+
+networks:
+  etl-network:
+    driver: bridge
+
+
+volumes:
+  mysql-data:
